@@ -1,6 +1,8 @@
+
 import express from 'express';
 import http from 'http';
 import path from 'path';
+import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 
@@ -13,59 +15,97 @@ interface HttpPlayer {
   lastSeen: number;
 }
 
+interface GameEvent {
+  id: string;
+  type: string;
+  data?: unknown;
+  time: number;
+}
+
 interface Room {
   code: string;
   createdAt: number;
   p1: HttpPlayer | null;
   p2: HttpPlayer | null;
-  events: Array<{ id: string; type: string; data?: any; time: number }>;
+  events: GameEvent[];
   restartCounter: number;
   wsClients: Map<string, WebSocket>;
 }
 
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+const ROOM_LIFETIME = 30 * 60 * 1000;
+const PLAYER_TIMEOUT = 20 * 1000;
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
   const server = http.createServer(app);
 
-  app.use(express.json());
+  app.use(cors({
+    origin: process.env.CLIENT_ORIGIN
+      ? process.env.CLIENT_ORIGIN.split(',')
+      : true
+  }));
 
-  // In-memory active multiplayer rooms
+  app.use(express.json({ limit: '1mb' }));
+
   const rooms = new Map<string, Room>();
 
-  // Helper to generate unique 4-digit code
+  function generateId(): string {
+    return 'p-' + crypto.randomUUID();
+  }
+
   function generateRoomCode(): string {
     let code: string;
-    let attempts = 0;
+
     do {
       code = Math.floor(1000 + Math.random() * 9000).toString();
-      attempts++;
-    } while (rooms.has(code) && attempts < 1000);
+    } while (rooms.has(code));
+
     return code;
   }
 
-  // REST API health check
-  app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', activeRooms: rooms.size });
-  });
+  function cleanName(value: unknown, fallback: string): string {
+    if (typeof value !== 'string') return fallback;
 
-  // REST API: Create Room
-  app.post('/api/rooms/create', (req, res) => {
-    const { name = 'Modi ji' } = req.body;
+    const name = value.trim().slice(0, 25);
+
+    return name || fallback;
+  }
+
+  function getPlayer(room: Room, playerId: string) {
+    if (room.p1?.playerId === playerId) return room.p1;
+    if (room.p2?.playerId === playerId) return room.p2;
+    return null;
+  }
+
+  function broadcast(room: Room, message: object) {
+    const data = JSON.stringify(message);
+
+    room.wsClients.forEach((ws) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(data);
+      }
+    });
+  }
+
+  function createRoom(name: string) {
     const code = generateRoomCode();
-    const playerId = 'p-' + Math.random().toString(36).substring(2, 9);
+    const playerId = generateId();
+
+    const player: HttpPlayer = {
+      playerId,
+      slot: 'p1',
+      name,
+      vx: 0,
+      vy: 0,
+      lastSeen: Date.now()
+    };
 
     const room: Room = {
       code,
       createdAt: Date.now(),
-      p1: {
-        playerId,
-        slot: 'p1',
-        name,
-        vx: 0,
-        vy: 0,
-        lastSeen: Date.now()
-      },
+      p1: player,
       p2: null,
       events: [],
       restartCounter: 0,
@@ -74,38 +114,20 @@ async function startServer() {
 
     rooms.set(code, room);
 
-    res.json({
-      success: true,
-      code,
-      playerId,
-      slot: 'p1',
-      name
-    });
-  });
+    return { room, player };
+  }
 
-  // REST API: Join Room
-  app.post('/api/rooms/join', (req, res) => {
-    const code = String(req.body.code || '').trim();
-    const name = req.body.name || 'Abhijit dipke';
-    const room = rooms.get(code);
-
-    if (!room) {
-      return res.status(404).json({
-        success: false,
-        error: `Room code ${code} not found. Please verify the 4-digit code.`
-      });
+  function joinRoom(room: Room, name: string) {
+    if (room.p2 && Date.now() - room.p2.lastSeen < PLAYER_TIMEOUT) {
+      return null;
     }
 
-    if (room.p2 && Date.now() - room.p2.lastSeen < 20000) {
-      return res.status(400).json({
-        success: false,
-        error: `Room ${code} is already full (2/2 players).`
-      });
+    if (room.p2) {
+      room.wsClients.delete(room.p2.playerId);
     }
 
-    const playerId = 'p-' + Math.random().toString(36).substring(2, 9);
-    room.p2 = {
-      playerId,
+    const player: HttpPlayer = {
+      playerId: generateId(),
       slot: 'p2',
       name,
       vx: 0,
@@ -113,231 +135,398 @@ async function startServer() {
       lastSeen: Date.now()
     };
 
-    // Broadcast to any connected WebSockets
-    room.wsClients.forEach((ws) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-          type: 'OPPONENT_JOINED',
-          opponentName: name,
-          code
-        }));
-      }
+    room.p2 = player;
+
+    broadcast(room, {
+      type: 'OPPONENT_JOINED',
+      opponentName: name,
+      code: room.code
     });
+
+    return player;
+  }
+
+  // Health check
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'Circular Arena Fighter 2.0',
+      activeRooms: rooms.size,
+      timestamp: Date.now()
+    });
+  });
+
+  // Create room
+  app.post('/api/rooms/create', (req, res) => {
+    const name = cleanName(req.body?.name, 'Player 1');
+
+    const { room, player } = createRoom(name);
+
+    res.status(201).json({
+      success: true,
+      code: room.code,
+      playerId: player.playerId,
+      slot: player.slot,
+      name: player.name
+    });
+  });
+
+  // Join room
+  app.post('/api/rooms/join', (req, res) => {
+    const code = String(req.body?.code || '').trim();
+
+    if (!/^\d{4}$/.test(code)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Enter a valid 4-digit room code.'
+      });
+    }
+
+    const room = rooms.get(code);
+
+    if (!room) {
+      return res.status(404).json({
+        success: false,
+        error: 'Room not found.'
+      });
+    }
+
+    const name = cleanName(req.body?.name, 'Player 2');
+    const player = joinRoom(room, name);
+
+    if (!player) {
+      return res.status(409).json({
+        success: false,
+        error: 'Room is full.'
+      });
+    }
 
     res.json({
       success: true,
       code,
-      playerId,
-      slot: 'p2',
-      name,
+      playerId: player.playerId,
+      slot: player.slot,
+      name: player.name,
       opponentName: room.p1?.name || 'Player 1'
     });
   });
 
-  // REST API: Send movement input or action
+  // Send movement input
   app.post('/api/rooms/input', (req, res) => {
-    const { code, playerId, vx = 0, vy = 0, event, restart } = req.body;
+    const { code, playerId, vx, vy, event, restart } = req.body || {};
+
     const room = rooms.get(String(code || '').trim());
 
     if (!room) {
-      return res.status(404).json({ success: false, error: 'Room not found' });
+      return res.status(404).json({
+        success: false,
+        error: 'Room not found.'
+      });
     }
 
-    if (room.p1 && room.p1.playerId === playerId) {
-      room.p1.vx = vx;
-      room.p1.vy = vy;
-      room.p1.lastSeen = Date.now();
-    } else if (room.p2 && room.p2.playerId === playerId) {
-      room.p2.vx = vx;
-      room.p2.vy = vy;
-      room.p2.lastSeen = Date.now();
+    if (typeof playerId !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid player ID.'
+      });
     }
 
-    if (restart) {
+    const player = getPlayer(room, playerId);
+
+    if (!player) {
+      return res.status(403).json({
+        success: false,
+        error: 'Player is not a member of this room.'
+      });
+    }
+
+    const validNumber = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v);
+
+    if (
+      (vx !== undefined && !validNumber(vx)) ||
+      (vy !== undefined && !validNumber(vy))
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid movement values.'
+      });
+    }
+
+    player.vx = Math.max(-1, Math.min(1, vx ?? 0));
+    player.vy = Math.max(-1, Math.min(1, vy ?? 0));
+    player.lastSeen = Date.now();
+
+    if (restart === true) {
       room.restartCounter++;
     }
 
-    if (event) {
+    if (event && typeof event.type === 'string') {
       room.events.push({
-        id: Math.random().toString(36).substring(2, 8),
-        type: event.type,
+        id: generateId(),
+        type: event.type.slice(0, 40),
         data: event.data,
         time: Date.now()
       });
-      if (room.events.length > 20) room.events.shift();
+
+      if (room.events.length > 20) {
+        room.events.shift();
+      }
     }
+
+    broadcast(room, {
+      type: 'PLAYER_INPUT',
+      playerId,
+      slot: player.slot,
+      vx: player.vx,
+      vy: player.vy
+    });
 
     res.json({ success: true });
   });
 
-  // REST API: Poll Room State (Reliable HTTP Long/Fast Polling)
+  // Poll room state
   app.get('/api/rooms/:code/poll', (req, res) => {
-    const code = req.params.code.trim();
+    const room = rooms.get(req.params.code.trim());
     const playerId = String(req.query.playerId || '');
-    const room = rooms.get(code);
 
     if (!room) {
-      return res.status(404).json({ success: false, error: 'Room not found' });
+      return res.status(404).json({
+        success: false,
+        error: 'Room not found.'
+      });
     }
 
-    const isP1 = room.p1?.playerId === playerId;
-    const isP2 = room.p2?.playerId === playerId;
+    const player = getPlayer(room, playerId);
 
-    // Update player heartbeat
-    if (isP1 && room.p1) room.p1.lastSeen = Date.now();
-    if (isP2 && room.p2) room.p2.lastSeen = Date.now();
+    if (!player) {
+      return res.status(403).json({
+        success: false,
+        error: 'Invalid player.'
+      });
+    }
 
-    const opponent = isP1 ? room.p2 : room.p1;
-    const opponentActive = opponent ? (Date.now() - opponent.lastSeen < 12000) : false;
+    player.lastSeen = Date.now();
+
+    const opponent =
+      player.slot === 'p1' ? room.p2 : room.p1;
+
+    const opponentActive =
+      !!opponent &&
+      Date.now() - opponent.lastSeen < PLAYER_TIMEOUT;
 
     res.json({
       success: true,
       code: room.code,
-      hasOpponent: !!opponent && opponentActive,
+      hasOpponent: opponentActive,
       opponentName: opponentActive ? opponent?.name : null,
       opponentSlot: opponent?.slot || null,
-      opponentVx: opponentActive ? (opponent?.vx || 0) : 0,
-      opponentVy: opponentActive ? (opponent?.vy || 0) : 0,
+      opponentVx: opponentActive ? opponent!.vx : 0,
+      opponentVy: opponentActive ? opponent!.vy : 0,
       restartCounter: room.restartCounter,
-      events: room.events.filter(e => Date.now() - e.time < 3000)
+      events: room.events.filter(
+        event => Date.now() - event.time < 3000
+      )
     });
   });
 
-  // Attach WebSocket server on /ws path as secondary option
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  // WebSocket server
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws'
+  });
 
   wss.on('connection', (ws: WebSocket) => {
     let currentRoomCode: string | null = null;
     let currentPlayerId: string | null = null;
 
-    ws.on('message', (data: string) => {
+    ws.on('message', (rawData) => {
       try {
-        const msg = JSON.parse(data.toString());
+        const msg = JSON.parse(rawData.toString());
 
         if (msg.type === 'CREATE_ROOM') {
-          const code = generateRoomCode();
-          const playerId = 'p-' + Math.random().toString(36).substring(2, 9);
-          const room: Room = {
-            code,
-            createdAt: Date.now(),
-            p1: { playerId, slot: 'p1', name: msg.name || 'Modi ji', vx: 0, vy: 0, lastSeen: Date.now() },
-            p2: null,
-            events: [],
-            restartCounter: 0,
-            wsClients: new Map()
-          };
-          room.wsClients.set(playerId, ws);
-          rooms.set(code, room);
-          currentRoomCode = code;
-          currentPlayerId = playerId;
+          if (currentRoomCode) return;
+
+          const name = cleanName(msg.name, 'Player 1');
+          const { room, player } = createRoom(name);
+
+          room.wsClients.set(player.playerId, ws);
+
+          currentRoomCode = room.code;
+          currentPlayerId = player.playerId;
 
           ws.send(JSON.stringify({
             type: 'ROOM_CREATED',
-            code,
+            code: room.code,
+            playerId: player.playerId,
             slot: 'p1',
-            playerId,
-            name: room.p1?.name
+            name: player.name
           }));
-        } else if (msg.type === 'JOIN_ROOM') {
-          const code = (msg.code || '').trim();
+        }
+
+        else if (msg.type === 'JOIN_ROOM') {
+          if (currentRoomCode) return;
+
+          const code = String(msg.code || '').trim();
           const room = rooms.get(code);
 
           if (!room) {
-            ws.send(JSON.stringify({ type: 'ERROR', message: `Room code ${code} not found.` }));
+            ws.send(JSON.stringify({
+              type: 'ERROR',
+              message: 'Room not found.'
+            }));
             return;
           }
 
-          const playerId = 'p-' + Math.random().toString(36).substring(2, 9);
-          room.p2 = { playerId, slot: 'p2', name: msg.name || 'Abhijit dipke', vx: 0, vy: 0, lastSeen: Date.now() };
-          room.wsClients.set(playerId, ws);
+          const player = joinRoom(
+            room,
+            cleanName(msg.name, 'Player 2')
+          );
+
+          if (!player) {
+            ws.send(JSON.stringify({
+              type: 'ERROR',
+              message: 'Room is full.'
+            }));
+            return;
+          }
+
+          room.wsClients.set(player.playerId, ws);
+
           currentRoomCode = code;
-          currentPlayerId = playerId;
+          currentPlayerId = player.playerId;
 
           ws.send(JSON.stringify({
             type: 'ROOM_JOINED',
             code,
-            slot: 'p2',
-            playerId,
-            name: room.p2?.name,
-            opponentName: room.p1?.name || 'Player 1'
+            playerId: player.playerId,
+            slot: player.slot,
+            name: player.name,
+            opponentName: room.p1?.name
           }));
+        }
 
-          room.wsClients.forEach((client, pid) => {
-            if (pid !== playerId && client.readyState === WebSocket.OPEN) {
-              client.send(JSON.stringify({
-                type: 'OPPONENT_JOINED',
-                opponentName: room.p2?.name,
-                code
-              }));
-            }
-          });
-        } else if (msg.type === 'GAME_INPUT') {
-          if (!currentRoomCode) return;
+        else if (msg.type === 'GAME_INPUT') {
+          if (!currentRoomCode || !currentPlayerId) return;
+
           const room = rooms.get(currentRoomCode);
           if (!room) return;
 
-          if (room.p1?.playerId === currentPlayerId) {
-            room.p1.vx = msg.vx;
-            room.p1.vy = msg.vy;
-          } else if (room.p2?.playerId === currentPlayerId) {
-            room.p2.vx = msg.vx;
-            room.p2.vy = msg.vy;
-          }
+          const player = getPlayer(room, currentPlayerId);
+          if (!player) return;
 
-          room.wsClients.forEach((client, pid) => {
-            if (pid !== currentPlayerId && client.readyState === WebSocket.OPEN) {
+          if (
+            typeof msg.vx !== 'number' ||
+            typeof msg.vy !== 'number' ||
+            !Number.isFinite(msg.vx) ||
+            !Number.isFinite(msg.vy)
+          ) return;
+
+          player.vx = Math.max(-1, Math.min(1, msg.vx));
+          player.vy = Math.max(-1, Math.min(1, msg.vy));
+          player.lastSeen = Date.now();
+
+          room.wsClients.forEach((client, id) => {
+            if (
+              id !== currentPlayerId &&
+              client.readyState === WebSocket.OPEN
+            ) {
               client.send(JSON.stringify({
                 type: 'OPPONENT_INPUT',
-                vx: msg.vx,
-                vy: msg.vy,
-                slot: msg.slot
+                playerId: currentPlayerId,
+                vx: player.vx,
+                vy: player.vy,
+                slot: player.slot
               }));
             }
           });
         }
-      } catch (err) {
-        console.error('WS error:', err);
+
+      } catch {
+        ws.send(JSON.stringify({
+          type: 'ERROR',
+          message: 'Invalid message.'
+        }));
       }
     });
 
     ws.on('close', () => {
-      if (currentRoomCode && currentPlayerId) {
-        const room = rooms.get(currentRoomCode);
-        if (room) {
-          room.wsClients.delete(currentPlayerId);
-        }
+      if (!currentRoomCode || !currentPlayerId) return;
+
+      const room = rooms.get(currentRoomCode);
+      if (!room) return;
+
+      room.wsClients.delete(currentPlayerId);
+
+      const player = getPlayer(room, currentPlayerId);
+
+      if (player) {
+        player.vx = 0;
+        player.vy = 0;
       }
+
+      broadcast(room, {
+        type: 'PLAYER_DISCONNECTED',
+        playerId: currentPlayerId
+      });
+    });
+
+    ws.on('error', (error) => {
+      console.error('WebSocket error:', error.message);
     });
   });
 
-  // Clean old rooms after 30 minutes
-  setInterval(() => {
+  // Clean expired rooms
+  const cleanup = setInterval(() => {
     const now = Date.now();
+
     for (const [code, room] of rooms.entries()) {
-      if (now - room.createdAt > 30 * 60 * 1000) {
+      if (now - room.createdAt > ROOM_LIFETIME) {
+        broadcast(room, {
+          type: 'ROOM_EXPIRED',
+          code
+        });
+
+        room.wsClients.forEach(ws => ws.close());
         rooms.delete(code);
       }
     }
   }, 5 * 60 * 1000);
 
-  // Vite middleware in dev or static files in production
+  // Frontend serving
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+      server: {
+        middlewareMode: true
+      },
+      appType: 'spa'
     });
+
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
+    const distPath = path.resolve(process.cwd(), 'dist');
+
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Arena Battle server running on http://0.0.0.0:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(
+      `Circular Arena Fighter running on http://${HOST}:${PORT}`
+    );
+  });
+
+  process.on('SIGTERM', () => {
+    clearInterval(cleanup);
+    wss.close();
+    server.close();
   });
 }
 
-startServer();
+startServer().catch(error => {
+  console.error('Failed to start server:', error);
+  process.exit(1);
+});
