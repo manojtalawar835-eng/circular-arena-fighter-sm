@@ -81,6 +81,54 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     description: 'Rapid-fire burst assault rifle'
   },
 
+  sniper: {
+    type: 'sniper',
+    name: 'Sniper Rifle',
+    damage: 50,
+    ammo: 5,
+    cooldown: 1500,
+    bulletSpeed: 20,
+    bulletRadius: 5,
+    bulletColor: '#33CCFF',
+    description: 'Precise long-range weapon'
+  },
+
+  minigun: {
+    type: 'minigun',
+    name: 'Minigun',
+    damage: 8,
+    ammo: 100,
+    cooldown: 100,
+    bulletSpeed: 14,
+    bulletRadius: 4,
+    bulletColor: '#FF3333',
+    description: 'Fires a rapid stream of bullets'
+  },
+
+  bazooka: {
+    type: 'bazooka',
+    name: 'Bazooka',
+    damage: 45,
+    ammo: 3,
+    cooldown: 1200,
+    bulletSpeed: 7,
+    bulletRadius: 12,
+    bulletColor: '#FF6600',
+    description: 'Launches a powerful explosive projectile'
+  },
+
+  deagle: {
+    type: 'deagle',
+    name: 'Desert Eagle',
+    damage: 25,
+    ammo: 7,
+    cooldown: 500,
+    bulletSpeed: 12,
+    bulletRadius: 5,
+    bulletColor: '#FFD700',
+    description: 'A powerful high-damage handgun'
+  },
+
   flame: {
     type: 'flame',
     name: 'Flame Aura',
@@ -156,55 +204,5 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletRadius: 7,
     bulletColor: '#DC2626',
     description: 'Heavy explosive causing massive shockwave'
-  },
-
-  // Additional weapons required by WeaponType
-
-  bazooka: {
-    type: 'bazooka',
-    name: 'Bazooka',
-    damage: 45,
-    ammo: 3,
-    cooldown: 1200,
-    bulletSpeed: 7,
-    bulletRadius: 12,
-    bulletColor: '#FF6600',
-    description: 'Launches a powerful explosive projectile'
-  },
-
-  deagle: {
-    type: 'deagle',
-    name: 'Desert Eagle',
-    damage: 25,
-    ammo: 7,
-    cooldown: 500,
-    bulletSpeed: 12,
-    bulletRadius: 5,
-    bulletColor: '#FFD700',
-    description: 'Powerful high-damage handgun'
-  },
-
-  minigun: {
-    type: 'minigun',
-    name: 'Minigun',
-    damage: 8,
-    ammo: 100,
-    cooldown: 100,
-    bulletSpeed: 14,
-    bulletRadius: 4,
-    bulletColor: '#FF3333',
-    description: 'Fires a rapid stream of bullets'
-  },
-
-  sniper: {
-    type: 'sniper',
-    name: 'Sniper Rifle',
-    damage: 50,
-    ammo: 5,
-    cooldown: 1500,
-    bulletSpeed: 20,
-    bulletRadius: 5,
-    bulletColor: '#33CCFF',
-    description: 'Precise long-range weapon'
   }
 };
