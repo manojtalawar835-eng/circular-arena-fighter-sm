@@ -1,11 +1,12 @@
-import { WeaponType } from '../types';
+
+import type { WeaponType } from '../types';
 
 export interface WeaponDef {
   type: WeaponType;
   name: string;
   damage: number;
   ammo: number;
-  cooldown: number; // ms between attacks
+  cooldown: number;
   bulletSpeed: number;
   bulletRadius: number;
   bulletColor: string;
@@ -30,6 +31,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletColor: '#F59E0B',
     description: 'Accurate single fire handgun'
   },
+
   mic: {
     type: 'mic',
     name: 'Reporter Mic',
@@ -41,6 +43,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletColor: '#38BDF8',
     description: 'Blasts deafening acoustic headline waves'
   },
+
   sword: {
     type: 'sword',
     name: 'Broadsword',
@@ -50,8 +53,10 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletSpeed: 9.0,
     bulletRadius: 6,
     bulletColor: '#FCD34D',
+    isMelee: true,
     description: 'High velocity piercing slash blade'
   },
+
   slingshot: {
     type: 'slingshot',
     name: 'Gulel Slingshot',
@@ -63,6 +68,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletColor: '#A3E635',
     description: 'Elastic slingshot firing heavy bouncing stones'
   },
+
   ak47: {
     type: 'ak47',
     name: 'AK-47',
@@ -74,6 +80,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletColor: '#EF4444',
     description: 'Rapid-fire burst assault rifle'
   },
+
   flame: {
     type: 'flame',
     name: 'Flame Aura',
@@ -86,6 +93,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     isAura: true,
     description: 'Fiery blast ring incinerating enemies'
   },
+
   trident: {
     type: 'trident',
     name: 'Trishul',
@@ -97,6 +105,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletColor: '#EAB308',
     description: 'Sacred trident with high penetration'
   },
+
   shotgun: {
     type: 'shotgun',
     name: 'Shotgun',
@@ -110,6 +119,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     spreadCount: 3,
     description: 'Heavy multi-pellet blast'
   },
+
   laser: {
     type: 'laser',
     name: 'Plasma Blaster',
@@ -121,6 +131,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletColor: '#EC4899',
     description: 'Instant futuristic laser beam'
   },
+
   health: {
     type: 'health',
     name: 'Medical Heart',
@@ -134,6 +145,7 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     healAmount: 25,
     description: 'Restores +25 HP on touch'
   },
+
   bomb: {
     type: 'bomb',
     name: 'Dynamite',
@@ -144,5 +156,55 @@ export const WEAPON_DEFS: Record<WeaponType, WeaponDef> = {
     bulletRadius: 7,
     bulletColor: '#DC2626',
     description: 'Heavy explosive causing massive shockwave'
+  },
+
+  // Additional weapons required by WeaponType
+
+  bazooka: {
+    type: 'bazooka',
+    name: 'Bazooka',
+    damage: 45,
+    ammo: 3,
+    cooldown: 1200,
+    bulletSpeed: 7,
+    bulletRadius: 12,
+    bulletColor: '#FF6600',
+    description: 'Launches a powerful explosive projectile'
+  },
+
+  deagle: {
+    type: 'deagle',
+    name: 'Desert Eagle',
+    damage: 25,
+    ammo: 7,
+    cooldown: 500,
+    bulletSpeed: 12,
+    bulletRadius: 5,
+    bulletColor: '#FFD700',
+    description: 'Powerful high-damage handgun'
+  },
+
+  minigun: {
+    type: 'minigun',
+    name: 'Minigun',
+    damage: 8,
+    ammo: 100,
+    cooldown: 100,
+    bulletSpeed: 14,
+    bulletRadius: 4,
+    bulletColor: '#FF3333',
+    description: 'Fires a rapid stream of bullets'
+  },
+
+  sniper: {
+    type: 'sniper',
+    name: 'Sniper Rifle',
+    damage: 50,
+    ammo: 5,
+    cooldown: 1500,
+    bulletSpeed: 20,
+    bulletRadius: 5,
+    bulletColor: '#33CCFF',
+    description: 'Precise long-range weapon'
   }
 };
